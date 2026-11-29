@@ -1535,6 +1535,9 @@ class Player final: public Unit
         void NoQuestLootItem(uint32 itemId, uint32 count);
         void NoQuestItemAdded(uint32 itemId);
         void GrantShamanTotems();
+        // Solo: learn free, at load and on level-up, every class-trainer spell the
+        // current level opens (mirrors `.learn all trainer` but only TRAINER_TYPE_CLASS).
+        void LearnAutoClassSpells();
         std::map<uint32, NoQuestProgress> const& GetNoQuestKills() const { return m_noQuestKills; }
 
         void GiveXP(uint32 xp, Unit const* victim);

@@ -324,6 +324,7 @@ void Player::LoadNoQuest()
         if (GetQuestSlotQuestId(i))
             RemoveQuestAtSlot(i);
     GrantShamanTotems();
+    LearnAutoClassSpells();
 }
 
 void Player::GrantShamanTotems()
@@ -344,6 +345,62 @@ void Player::GrantShamanTotems()
         Item* item = StoreNewItem(dest, t.item, true);
         SendNewItem(item, 1, true, false);
     }
+}
+
+void Player::LearnAutoClassSpells()
+{
+    if (!IsNoQuest())
+        return;
+
+    // Mirror `.learn all trainer` but only TRAINER_TYPE_CLASS, and free: a solo
+    // grind character should never have to run back to a city to train. Spells
+    // are not in rank order, so loop until nothing new opens this pass.
+    std::set<uint32> checkedTemplates;
+    bool learnedAnything;
+    do
+    {
+        learnedAnything = false;
+        for (auto const& itr : sObjectMgr.GetCreatureInfoMap())
+        {
+            CreatureInfo const* cInfo = itr.second.get();
+            if (!cInfo || !(cInfo->npc_flags & UNIT_NPC_FLAG_TRAINER))
+                continue;
+            if (cInfo->trainer_type != TRAINER_TYPE_CLASS || cInfo->trainer_class != GetClass())
+                continue;
+
+            auto tryLearn = [&](TrainerSpellData const* tSpells)
+            {
+                for (auto const& s : tSpells->spellList)
+                {
+                    TrainerSpell const* tSpell = &s.second;
+                    if (GetTrainerSpellState(tSpell) != TRAINER_SPELL_GREEN)
+                        continue;
+                    SpellEntry const* spell = sSpellMgr.GetSpellEntry(tSpell->spell);
+                    if (!spell)
+                        continue;
+                    for (uint32 triggerSpell : spell->EffectTriggerSpell)
+                    {
+                        if (!triggerSpell)
+                            continue;
+                        if (sSpellMgr.IsPrimaryProfessionFirstRankSpell(triggerSpell))
+                            continue;
+                        if (!IsSpellFitByClassAndRace(triggerSpell))
+                            continue;
+                        LearnSpell(triggerSpell, false);
+                        learnedAnything = true;
+                    }
+                }
+            };
+
+            if (TrainerSpellData const* cSpells = sObjectMgr.GetNpcTrainerSpells(itr.first))
+                tryLearn(cSpells);
+
+            uint32 trainerId = cInfo->trainer_id;
+            if (trainerId && checkedTemplates.insert(trainerId).second)
+                if (TrainerSpellData const* tSpells = sObjectMgr.GetNpcTrainerTemplateSpells(trainerId))
+                    tryLearn(tSpells);
+        }
+    } while (learnedAnything);
 }
 
 // Rewarded as though turned in to the character itself, once every kill and

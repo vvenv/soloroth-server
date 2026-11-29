@@ -3267,6 +3267,7 @@ void Player::GiveLevel(uint32 level)
 
     sAchievementMgr.OnLevelUp(this);
     GrantShamanTotems();
+    LearnAutoClassSpells();
 }
 
 void Player::UpdateFreeTalentPoints(bool resetIfNeed)
