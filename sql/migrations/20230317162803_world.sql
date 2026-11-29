@@ -2798,7 +2798,7 @@ UPDATE `mangos_string` SET `content_loc4`='命令：Additemset，itemsetId = %i'
 UPDATE `mangos_string` SET `content_loc4`='从 %s 中删除了 itemID = %i，数量 = %i' WHERE `entry`=496;
 UPDATE `mangos_string` SET `content_loc4`='无法创建项目“%i”（数量：%i）' WHERE `entry`=497;
 UPDATE `mangos_string` SET `content_loc4`='您需要提供公会名称！' WHERE `entry`=498;
-UPDATE `mangos_string` SET `content_loc4`='找不到播放器！' WHERE `entry`=499;
+UPDATE `mangos_string` SET `content_loc4`='找不到玩家！' WHERE `entry`=499;
 UPDATE `mangos_string` SET `content_loc4`='玩家已经有一个公会！' WHERE `entry`=500;
 UPDATE `mangos_string` SET `content_loc4`='公会未创建！' WHERE `entry`=501;
 UPDATE `mangos_string` SET `content_loc4`='未找到项集“%u”中的项。' WHERE `entry`=502;
@@ -2848,7 +2848,7 @@ UPDATE `mangos_string` SET `content_loc4`='*** 是供应商！' WHERE `entry`=54
 UPDATE `mangos_string` SET `content_loc4`='***是训练师！' WHERE `entry`=546;
 UPDATE `mangos_string` SET `content_loc4`='实例 ID：%u' WHERE `entry`=547;
 UPDATE `mangos_string` SET `content_loc4`='玩家 %s %s（guid：%u）帐户：%s（id：%u%s）GMLevel：%u 最后 IP：%s%s 最后登录：%s 延迟：%ums 客户端：%s' WHERE `entry`=548;
-UPDATE `mangos_string` SET `content_loc4`='播放时间：%s 等级：%u 金钱：%ug%us%uc 金钱收件箱：%ug%us%uc 金钱发件箱：%ug%us%uc' WHERE `entry`=549;
+UPDATE `mangos_string` SET `content_loc4`='总时间：%s 等级：%u 金钱：%ug%us%uc 金钱收件箱：%ug%us%uc 金钱发件箱：%ug%us%uc' WHERE `entry`=549;
 UPDATE `mangos_string` SET `content_loc4`='命令.pinfo 不支持离线玩家的 \'rep\' 选项。' WHERE `entry`=550;
 UPDATE `mangos_string` SET `content_loc4`='%s 现在已经探索了所有区域。' WHERE `entry`=551;
 UPDATE `mangos_string` SET `content_loc4`='%s 没有更多的探索区域。' WHERE `entry`=552;
