@@ -2067,11 +2067,7 @@ void SoloFarmAI::UpdateGrind()
     if (Rest())
         return;
 
-    // Mid-roam-leg scanning cuts the walk short ("刚迈出就转"): FindTarget fires
-    // every 1s, HaltRoam stops the spline, the pick turns out to be out of reach,
-    // and Wander restarts a fresh leg a beat later. Let the leg finish first;
-    // only scan while standing, so a reachable pull is opened from rest.
-    if (m_now >= m_nextSearch && me->movespline->Finalized())
+    if (m_now >= m_nextSearch)
     {
         m_nextSearch = m_now + SEARCH_MS;
         uint32 adds = 0;
@@ -2610,12 +2606,25 @@ void SoloFarmAI::Wander()
     {
         float const dist = me->GetDistance(pGoal);
         // Pathfinding goes around the bend. A straight ray stops on the first wall.
-        if (dist > 8.0f && dist <= RoamLeg() &&
-            PlaceOk(pGoal->GetPositionX(), pGoal->GetPositionY(), pGoal->GetPositionZ()))
+        if (dist > 8.0f && PlaceOk(pGoal->GetPositionX(), pGoal->GetPositionY(), pGoal->GetPositionZ()))
         {
-            x = pGoal->GetPositionX();
-            y = pGoal->GetPositionY();
-            z = pGoal->GetPositionZ();
+            // If the goal is within one leg, walk straight to it. If farther
+            // (e.g. a 140-yard vein Barrens), walk toward it for one leg so we
+            // close the gap over several ticks instead of rejecting it as too far.
+            if (dist <= RoamLeg())
+            {
+                x = pGoal->GetPositionX();
+                y = pGoal->GetPositionY();
+                z = pGoal->GetPositionZ();
+            }
+            else
+            {
+                float const ang = me->GetAngle(pGoal);
+                float const d = RoamLeg();
+                x = me->GetPositionX() + d * cos(ang);
+                y = me->GetPositionY() + d * sin(ang);
+                z = me->GetPositionZ();
+            }
             aimed = true;
         }
     }
@@ -2743,7 +2752,8 @@ Creature* SoloFarmAI::FindSkinnable()
             continue;
         picks.emplace_back(me->GetDistance(pCreature), pCreature);
     }
-    return static_cast<Creature*>(PickApproach(picks, 0, 0.0f, false));
+    // Non-combat walk: brush an add on the way to skin, do not blacklist the corpse.
+    return static_cast<Creature*>(PickApproach(picks, AllowedAdds(), 0.0f, false));
 }
 
 bool SoloFarmAI::CanOpenQuestChest(GameObject const* pGo) const
@@ -2843,7 +2853,8 @@ GameObject* SoloFarmAI::FindQuestObject()
             continue;
         picks.emplace_back(me->GetDistance(pGo), pGo);
     }
-    return static_cast<GameObject*>(PickApproach(picks, 0, 0.0f, false));
+    // Non-combat walk: brush an add on the way to the chest, do not blacklist it.
+    return static_cast<GameObject*>(PickApproach(picks, AllowedAdds(), 0.0f, false));
 }
 
 bool SoloFarmAI::UpdateQuestObjects()
@@ -2969,7 +2980,8 @@ GameObject* SoloFarmAI::FindGatherNode()
             continue;
         picks.emplace_back(me->GetDistance(pGo), pGo);
     }
-    return static_cast<GameObject*>(PickApproach(picks, 0, 0.0f, false));
+    // Non-combat walk: brush an add on the way to the node, do not blacklist the vein.
+    return static_cast<GameObject*>(PickApproach(picks, AllowedAdds(), 0.0f, false));
 }
 
 bool SoloFarmAI::UpdateGather()
