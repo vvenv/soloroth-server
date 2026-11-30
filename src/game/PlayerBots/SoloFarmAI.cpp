@@ -2067,7 +2067,11 @@ void SoloFarmAI::UpdateGrind()
     if (Rest())
         return;
 
-    if (m_now >= m_nextSearch)
+    // Mid-roam-leg scanning cuts the walk short ("刚迈出就转"): FindTarget fires
+    // every 1s, HaltRoam stops the spline, the pick turns out to be out of reach,
+    // and Wander restarts a fresh leg a beat later. Let the leg finish first;
+    // only scan while standing, so a reachable pull is opened from rest.
+    if (m_now >= m_nextSearch && me->movespline->Finalized())
     {
         m_nextSearch = m_now + SEARCH_MS;
         uint32 adds = 0;
