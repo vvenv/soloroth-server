@@ -2532,15 +2532,19 @@ bool SoloFarmAI::RandomRoamPoint(float& x, float& y, float& z) const
     }
 
     // A cave bend is a wall at 8 yards. A straight 18-yard ray never leaves the corner.
+    // Use a fallback radius proportional to m_radius so open-world farms actually cover
+    // the requested area; dungeon geometry is tighter so the cave cap stays smaller.
     if (bestAdds > allowed)
     {
         uint32 const nav = InPartyDungeon() ? (NAV_GROUND | NAV_STEEP_SLOPES) : NAV_GROUND;
+        float const fbRadius = InPartyDungeon() ? std::min(m_radius * 0.5f, 18.0f)
+                                                : std::max(14.0f, m_radius * 0.6f);
         for (uint32 i = 0; i < WANDER_TRIES && bestAdds; ++i)
         {
             x = px;
             y = py;
             z = pz;
-            if (!me->GetMap()->GetWalkRandomPosition(nullptr, x, y, z, InPartyDungeon() ? 14.0f : 22.0f, nav))
+            if (!me->GetMap()->GetWalkRandomPosition(nullptr, x, y, z, fbRadius, nav))
                 continue;
             if (Dist2d(x, y, px, py) < 6.0f)
                 continue;
