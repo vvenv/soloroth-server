@@ -138,7 +138,7 @@ public:
     // Sheep / blind / hibernate a spare add once the kill target is locked.
     bool TryCrowdControlExtra();
     // Lowest-HP engaged add: finish one before opening the next.
-    Unit* SelectFocusFireTarget() const;
+    Unit* SelectFocusFireTarget(bool requireEngageable = false) const;
     // Focus (skull / lowest HP) is nearly dead — dump into it instead of cleaving.
     bool ShouldFocusBeforeCleave() const;
     // Fade / Feign / Cower / Vanish when threat is about to rip.

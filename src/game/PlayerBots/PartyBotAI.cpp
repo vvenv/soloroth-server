@@ -2046,44 +2046,27 @@ Unit* PartyBotAI::SelectAttackTarget(Player* pLeader) const
     }
     else
     {
-        // Stick to marked target in combat.
-        if (me->IsInCombat() || pLeader->GetVictim())
+        // A mark or a leader target that we cannot join must not mask a loose attacker.
+        Group const* pGroup = me->GetGroup();
+        if (pGroup && (me->IsInCombat() || pLeader->GetVictim()))
         {
             for (auto markId : m_marksToFocus)
             {
-                ObjectGuid targetGuid = me->GetGroup()->GetTargetWithIcon(markId);
+                ObjectGuid targetGuid = pGroup->GetTargetWithIcon(markId);
                 if (targetGuid.IsUnit())
                     if (Unit* pVictim = me->GetMap()->GetUnit(targetGuid))
-                        if (IsValidHostileTarget(pVictim))
+                        if (IsValidHostileTarget(pVictim) && CanEngageTarget(pVictim))
                             return pVictim;
             }
         }
 
-        // Who is the leader attacking.
         if (Unit* pVictim = pLeader->GetVictim())
-        {
-            if (IsValidHostileTarget(pVictim))
+            if (IsValidHostileTarget(pVictim) && CanEngageTarget(pVictim))
                 return pVictim;
-        }
 
-        // Soft assist: what the leader has selected (tab / click), within pull range.
-        if (!pLeader->GetSelectionGuid().IsEmpty())
-        {
-            if (Unit* pSel = me->GetMap()->GetUnit(pLeader->GetSelectionGuid()))
-            {
-                if (IsValidHostileTarget(pSel) &&
-                    pLeader->IsWithinDist(pSel, PB_PULL_MAX_DIST) &&
-                    me->IsWithinDist(pSel, PB_PULL_MAX_DIST + 10.0f))
-                    return pSel;
-            }
-        }
-
-        // Already in a multi-pull with no mark/leader target: finish the weakest.
-        if (me->IsInCombat())
-        {
-            if (Unit* pFocus = SelectFocusFireTarget())
-                return pFocus;
-        }
+        // Finish the active party fight before considering a tab/click pull.
+        if (Unit* pPartyAttacker = SelectPartyAttackTarget())
+            return pPartyAttacker;
     }
 
     // Who is attacking me.
@@ -2093,19 +2076,25 @@ Unit* PartyBotAI::SelectAttackTarget(Player* pLeader) const
             return pAttacker;
     }
 
-    if (!IsInDuel())
-    {
-        // Check if other group members are under attack.
-        if (Unit* pPartyAttacker = SelectPartyAttackTarget())
-            return pPartyAttacker;
-    }
-
-    // Assist pet if its in combat.
+    // Assist our pet if it is in combat.
     if (Pet* pPet = me->GetPet())
     {
         if (Unit* pPetAttacker = pPet->GetAttackerForHelper())
-            if (IsValidHostileTarget(pPetAttacker))
+            if (IsValidHostileTarget(pPetAttacker) && CanEngageTarget(pPetAttacker))
                 return pPetAttacker;
+    }
+
+    // A selected target is a soft pull, not a reason to leave an active fight.
+    if (!IsInDuel() && !me->IsInCombat() && !pLeader->IsInCombat() &&
+        !pLeader->GetSelectionGuid().IsEmpty())
+    {
+        if (Unit* pSel = me->GetMap()->GetUnit(pLeader->GetSelectionGuid()))
+        {
+            if (IsValidHostileTarget(pSel) &&
+                pLeader->IsWithinDist(pSel, PB_PULL_MAX_DIST) &&
+                me->IsWithinDist(pSel, PB_PULL_MAX_DIST + 10.0f))
+                return pSel;
+        }
     }
 
     return nullptr;
@@ -2113,31 +2102,7 @@ Unit* PartyBotAI::SelectAttackTarget(Player* pLeader) const
 
 Unit* PartyBotAI::SelectPartyAttackTarget() const
 {
-    // Prefer the weakest engaged mob so the party finishes one before opening another.
-    if (Unit* pFocus = SelectFocusFireTarget())
-        return pFocus;
-
-    Group* pGroup = me->GetGroup();
-    if (!pGroup)
-        return nullptr;
-    for (GroupReference* itr = pGroup->GetFirstMember(); itr != nullptr; itr = itr->next())
-    {
-        if (Player* pMember = itr->getSource())
-        {
-            // We already checked self.
-            if (pMember == me)
-                continue;
-
-            for (const auto pAttacker : pMember->GetAttackers())
-            {
-                if (IsValidHostileTarget(pAttacker) &&
-                    me->IsWithinDist(pAttacker, 50.0f))
-                    return pAttacker;
-            }
-        }
-    }
-
-    return nullptr;
+    return SelectFocusFireTarget(true);
 }
 
 bool PartyBotAI::ShouldFocusBeforeCleave() const
@@ -2151,7 +2116,7 @@ bool PartyBotAI::ShouldFocusBeforeCleave() const
     return false;
 }
 
-Unit* PartyBotAI::SelectFocusFireTarget() const
+Unit* PartyBotAI::SelectFocusFireTarget(bool requireEngageable) const
 {
     Group* pGroup = me->GetGroup();
     if (!pGroup)
@@ -2163,15 +2128,18 @@ Unit* PartyBotAI::SelectFocusFireTarget() const
     {
         if (!pAttacker || !IsValidHostileTarget(pAttacker) || !me->IsWithinDist(pAttacker, 50.0f))
             return;
-        if (pAttacker->HasBreakableByDamageCrowdControlAura())
-            return;
+        if (Creature const* pCreature = pAttacker->ToCreature())
+            if (pCreature->IsInEvadeMode())
+                return;
         float const hp = pAttacker->GetHealthPercent();
-        // Prefer nearly dead, then the lowest. Elites get a slight bias so the boss dies first
-        // once trash is under 35% — avoids a shredder wipe while finishing a woodcarver.
+        // Finish low targets; among healthier targets give elites a small bias.
         float score = hp;
         if (pAttacker->IsCreature() && static_cast<Creature*>(pAttacker)->IsElite() && hp > 35.0f)
-            score -= 5.0f;
-        if (!pBest || score < bestHp)
+            score = std::max(35.0f, hp - 5.0f);
+        // Equal-health mobs are common on pull. Pick the same one across bots.
+        bool const improves = !pBest || score < bestHp ||
+            (score == bestHp && pAttacker->GetObjectGuid() < pBest->GetObjectGuid());
+        if (improves && (!requireEngageable || CanEngageTarget(pAttacker)))
         {
             pBest = pAttacker;
             bestHp = score;
@@ -2188,6 +2156,9 @@ Unit* PartyBotAI::SelectFocusFireTarget() const
             continue;
         for (Unit* pAttacker : pMember->GetAttackers())
             consider(pAttacker);
+        if (Pet* pPet = pMember->GetPet())
+            for (Unit* pAttacker : pPet->GetAttackers())
+                consider(pAttacker);
         if (Unit* pVictim = pMember->GetVictim())
             if (pVictim->IsInCombat())
                 consider(pVictim);
@@ -5325,8 +5296,8 @@ void PartyBotAI::UpdateOutOfCombatAI_Mage()
         }
     }
 
-    // Restock the mana gem between pulls so combat pots prefer it.
-    if (m_spells.mage.pConjureManaGem &&
+    // Player farming uses SoloFarmAI's supply budget instead.
+    if (!m_ownCharacter && m_spells.mage.pConjureManaGem &&
         !HasConjuredConsumable(SPELL_EFFECT_ENERGIZE) &&
         CanTryToCastSpell(me, m_spells.mage.pConjureManaGem))
     {
@@ -6176,8 +6147,8 @@ void PartyBotAI::UpdateOutOfCombatAI_Warlock()
         }
     }
 
-    // Restock a healthstone between pulls (soul shard comes from AddAllSpellReagents).
-    if (m_spells.warlock.pCreateHealthstone &&
+    // Party bots get their soul shards from AddAllSpellReagents.
+    if (!m_ownCharacter && m_spells.warlock.pCreateHealthstone &&
         !HasConjuredConsumable(SPELL_EFFECT_HEAL) &&
         CanTryToCastSpell(me, m_spells.warlock.pCreateHealthstone))
     {

@@ -48,7 +48,6 @@ namespace
     // On top of a mob's aggro radius: spline drift, and the mob's own wandering.
     float const AGGRO_MARGIN = 2.0f;
     // Two adds and more: skipped however rested we are.
-    uint32 const MAX_ADDS = 1;
     // Where a hunter or caster stops to open (CombatBotBaseAI::BeginChasing holds 25 yd).
     float const RANGED_PULL_DIST = 25.0f;
     // Assist: how far a mob the player targeted (while standing) may be. No area search.
@@ -1426,11 +1425,11 @@ bool SoloFarmAI::UpdateCombat()
 
     HoldPetOffControlled();
 
-    // Wand (ranged slot, not the staff): only when mana cannot support another
-    // cast, or this one mob is low enough that a nuke would mostly overkill.
-    // Computed before the cast gate: Shoot is autorepeat and skipAutorepeat=true
-    // would otherwise fall through into HaltRoam / BeginChasing → "被打断".
-    // Priority when spells stop: wand first, staff melee only with no usable wand.
+    // Preserve casts and channels, but reevaluate mana and survival during Shoot.
+    if (me->IsNonMeleeSpellCasted(false, false, true))
+        return true;
+
+    // Wand first when spells stop, staff melee only with no usable wand.
     bool const caster = !IsBreakableControl(pVictim) && GetRole() == ROLE_RANGE_DPS &&
         me->GetClass() != CLASS_HUNTER && me->GetShapeshiftForm() == FORM_NONE &&
         me->GetPowerType() == POWER_MANA;
@@ -1444,10 +1443,20 @@ bool SoloFarmAI::UpdateCombat()
     bool const useWand = (casterOom || finishWithWand) && wandReady;
     bool const goMelee = casterOom && !wandReady;
 
-    // A cast already on the bar (incl. Shoot): do not chase, stop, or turn.
-    // skipAutorepeat=false so wand heartbeats are protected the same as Frostbolt.
-    if (me->IsNonMeleeSpellCasted(false, false, false))
-        return true;
+    float const wandReach = OwnCastReach(30.0f);
+    bool keepShooting = false;
+    if (Spell const* pRepeat = me->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL))
+    {
+        if (pRepeat->m_spellInfo->Id != SPELL_SHOOT_WAND)
+            return true;
+
+        keepShooting = useWand &&
+            pRepeat->m_targets.getUnitTargetGuid() == pVictim->GetObjectGuid() &&
+            me->GetCombatDistance(pVictim) <= wandReach &&
+            me->IsWithinLOSInMap(pVictim) && me->IsFacingTarget(pVictim);
+        if (!keepShooting)
+            me->InterruptSpell(CURRENT_AUTOREPEAT_SPELL, true);
+    }
 
     if (me->GetStandState() != UNIT_STAND_STATE_STAND)
         me->SetStandState(UNIT_STAND_STATE_STAND);
@@ -1461,24 +1470,6 @@ bool SoloFarmAI::UpdateCombat()
         me->GetMotionMaster()->GetCurrentMovementGeneratorType() == POINT_MOTION_TYPE)
         HaltRoam();
 
-    // Shoot is autorepeat: keep it only while we still want the wand; otherwise
-    // drop it so UpdateInCombatAI can open with a real cast (not every tick).
-    if (me->GetCurrentSpell(CURRENT_AUTOREPEAT_SPELL) && me->GetClass() != CLASS_HUNTER)
-    {
-        if (useWand)
-        {
-            // Blink / kite leaves the body facing the flee bearing. Autorepeat
-            // keeps that facing ("背对目标"). SET_FACING mid-Shoot cancels it —
-            // interrupt, turn, restart next tick.
-            if (!me->IsFacingTarget(pVictim))
-            {
-                me->InterruptSpell(CURRENT_AUTOREPEAT_SPELL, false);
-                EnsureFacing(pVictim);
-            }
-            return true;
-        }
-        me->InterruptSpell(CURRENT_AUTOREPEAT_SPELL, true);
-    }
     if (useWand)
     {
         if (me->HasUnitState(UNIT_STATE_MELEE_ATTACKING))
@@ -1499,9 +1490,6 @@ bool SoloFarmAI::UpdateCombat()
             me->SendMeleeAttackStop(pVictim);
         }
     }
-
-    if (me->IsNonMeleeSpellCasted(false, false, true))
-        return true;
 
     // The controlled target is the only one left: drink, heal, and step back
     // instead of breaking it with the next swing or bolt.
@@ -1546,6 +1534,10 @@ bool SoloFarmAI::UpdateCombat()
         UseConsumable(0, SPELL_EFFECT_ENERGIZE, true))
         return true;
 
+    // Once survival is handled, leave a valid wand auto-repeat planted.
+    if (keepShooting)
+        return true;
+
     // Potions and a self heal do not need the mob in view. A cast at it does.
     // Live SMGY: casting through a pillar / floor drop spammed "目标不在视野中"
     // and cancelled Shoot. Step, or chase — never throw into the wall.
@@ -1579,7 +1571,6 @@ bool SoloFarmAI::UpdateCombat()
     // or the next chase tick cancels it ("被打断").
     if (useWand)
     {
-        float const wandReach = OwnCastReach(30.0f);
         if (me->GetCombatDistance(pVictim) <= wandReach)
         {
             PlantForCast();
@@ -1820,8 +1811,7 @@ bool SoloFarmAI::UseConsumable(uint32 auraType, uint32 effect, bool combat)
     return false;
 }
 
-// Mage water / food / mana gem and warlock healthstone, best known rank, topped up between
-// pulls. Not while eating or drinking: a cast stands up and cancels the regen aura.
+// Keep a small reserve between pulls. Casting through food or drink cancels the regen aura.
 bool SoloFarmAI::Conjure()
 {
     // Combat linger (IsInCombat, no attackers) is fine: refuse only a real fight.
@@ -1831,13 +1821,14 @@ bool SoloFarmAI::Conjure()
         me->HasAuraType(SPELL_AURA_MOD_REGEN) || me->HasAuraType(SPELL_AURA_MOD_POWER_REGEN))
         return false;
 
-    struct ConjureLine { std::initializer_list<uint32> ranks; uint32 keep; };
+    enum class Supply { Water, Food, Unique };
+    struct ConjureLine { std::initializer_list<uint32> ranks; uint32 reserve; Supply supply; };
     static ConjureLine const lines[] =
     {
-        { { 5504, 5505, 5506, 6127, 10138, 10139, 10140 }, 20 },  // Conjure Water
-        { { 587, 597, 990, 6129, 10144, 10145, 28612 }, 10 },     // Conjure Food
-        { { 759, 3552, 10053, 10054 }, 1 },                       // Conjure Mana Agate .. Ruby
-        { { 6201, 6202, 5699, 11729, 11730 }, 1 },                // Create Healthstone
+        { { 5504, 5505, 5506, 6127, 10138, 10139, 10140 }, 4, Supply::Water },
+        { { 587, 597, 990, 6129, 10144, 10145, 28612 }, 2, Supply::Food },
+        { { 759, 3552, 10053, 10054 }, 1, Supply::Unique },           // Conjure Mana Agate .. Ruby
+        { { 6201, 6202, 5699, 11729, 11730 }, 1, Supply::Unique },    // Create Healthstone
     };
 
     for (auto const& line : lines)
@@ -1863,8 +1854,19 @@ bool SoloFarmAI::Conjure()
             continue;
 
         uint32 const itemId = pSpell->EffectItemType[EFFECT_INDEX_0];
-        // Bank counts: MaxCount and CanStore both include bank; bags-only would retry forever.
-        if (!itemId || me->GetItemCount(itemId, true) >= line.keep)
+        // Unique gems/stones count bank copies; water in the bank does not help us rest here.
+        uint32 const stock = me->GetItemCount(itemId, line.supply == Supply::Unique);
+        if (stock >= line.reserve)
+            continue;
+        // At low levels one water cast can take a fifth of the mana bar. Only spend
+        // the last third to make the first drink, or the first food when hurt.
+        bool const neededNow = !stock && (line.supply == Supply::Water ||
+            (line.supply == Supply::Food && me->GetHealthPercent() < 60.0f));
+        if (m_resting && !neededNow)
+            continue;
+        if (me->GetPowerType() == POWER_MANA && !neededNow &&
+            me->GetPower(POWER_MANA) < Spell::CalculatePowerCost(pSpell, me, nullptr, nullptr, false) +
+                me->GetMaxPower(POWER_MANA) / 3)
             continue;
 
         bool reagents = true;
@@ -2075,16 +2077,8 @@ void SoloFarmAI::UpdateGrind()
     if (m_now >= m_nextSearch && me->movespline->Finalized())
     {
         m_nextSearch = m_now + SEARCH_MS;
-        uint32 adds = 0;
-        if (Creature* pTarget = FindTarget(adds))
+        if (Creature* pTarget = FindTarget())
         {
-            // Outdoors, a second mob waits until we are rested. In a dungeon the
-            // pack is the only way forward: sitting would never make it smaller.
-            if (adds > PackLimit())
-            {
-                BeginRest();
-                return;
-            }
             m_pullGuid = pTarget->GetObjectGuid();
             m_pullStart = m_now;
             HaltRoam();
@@ -2102,7 +2096,7 @@ void SoloFarmAI::UpdateGrind()
     Wander();
 }
 
-Creature* SoloFarmAI::FindTarget(uint32& adds)
+Creature* SoloFarmAI::FindTarget()
 {
     float const px = me->GetPositionX();
     float const py = me->GetPositionY();
@@ -2158,13 +2152,11 @@ Creature* SoloFarmAI::FindTarget(uint32& adds)
     if (!engaged.empty())
     {
         std::sort(engaged.begin(), engaged.end(), [](auto const& a, auto const& b) { return a.first < b.first; });
-        adds = 0;
         return static_cast<Creature*>(engaged.front().second);
     }
 
     float const stopShort = GetRole() == ROLE_RANGE_DPS ? RANGED_PULL_DIST : 0.0f;
-    uint32 const cap = InPartyDungeon() ? PackLimit() : MAX_ADDS;
-    return static_cast<Creature*>(PickApproach(picks, cap, stopShort, true, &adds));
+    return static_cast<Creature*>(PickApproach(picks, PackLimit(), stopShort, true));
 }
 
 // Rested, one extra is fine: the class AI sheeps or blinds it. Otherwise only clean pulls.
@@ -2278,7 +2270,7 @@ uint32 SoloFarmAI::CountAdds(std::vector<Threat> const& threats, float x, float 
 }
 
 WorldObject* SoloFarmAI::PickApproach(std::vector<std::pair<float, WorldObject*>>& picks, uint32 allowed,
-    float stopShort, bool fight, uint32* pAdds, float maxLength)
+    float stopShort, bool fight, float maxLength)
 {
     std::sort(picks.begin(), picks.end(), [](auto const& a, auto const& b) { return a.first < b.first; });
 
@@ -2313,8 +2305,6 @@ WorldObject* SoloFarmAI::PickApproach(std::vector<std::pair<float, WorldObject*>
         if (!adds)
             break;
     }
-    if (pAdds)
-        *pAdds = bestAdds;
     return pBest;
 }
 
@@ -2495,7 +2485,7 @@ WorldObject* SoloFarmAI::FindRoamGoal()
     }
 
     // A cave path to something we can already see is much longer than the straight line.
-    return PickApproach(picks, PackLimit(), 0.0f, true, nullptr, 300.0f);
+    return PickApproach(picks, PackLimit(), 0.0f, true, 300.0f);
 }
 
 bool SoloFarmAI::RandomRoamPoint(float& x, float& y, float& z) const

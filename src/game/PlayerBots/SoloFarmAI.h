@@ -140,7 +140,7 @@ private:
     uint32 AllowedAdds() const;
     // Nearest first, the fewest adds within `allowed`; `fight` counts the target's assisters.
     WorldObject* PickApproach(std::vector<std::pair<float, WorldObject*>>& picks, uint32 allowed,
-        float stopShort, bool fight, uint32* pAdds = nullptr, float maxLength = 0.0f);
+        float stopShort, bool fight, float maxLength = 0.0f);
 
     void UpdateFight();
     // Hand the body back once nothing is being fought, so client movement applies again.
@@ -154,8 +154,7 @@ private:
     bool FightingAlly(Creature const* pCreature) const;
     // Nearest hostile already hitting a party member or their pet, inside the camp.
     Unit* SelectAllyAttacker() const;
-    // `adds`: the extra mobs the returned pull is expected to bring.
-    Creature* FindTarget(uint32& adds);
+    Creature* FindTarget();
     // One run toward the next camp, or a long random leg when the ground ahead is empty.
     void Wander();
     // A 5-man. Raid trash stays out: those packs are not a solo farm.
