@@ -128,10 +128,7 @@ void GuildMgr::JoinSoloGuild(Player* player)
         return;
     }
 
-    std::string name = m_soloGuildName;
-    std::string::size_type const at = name.find("%s");
-    if (at != std::string::npos)
-        name.replace(at, 2, player->GetName());
+    std::string name = SoloGuildNameFor(player->GetName());
 
     uint32 rank = GR_GUILDMASTER;
     if (Guild* guild = GetGuildByName(name))
@@ -156,6 +153,29 @@ void GuildMgr::JoinSoloGuild(Player* player)
     guild->SetMOTD("");
     player->SetInGuild(guild->GetId());
     player->SetRank(rank);
+}
+
+bool GuildMgr::DisbandSoloGuildFor(ObjectGuid const& leaderGuid, std::string const& leaderName)
+{
+    if (m_soloGuildName.empty())
+        return false;
+
+    Guild* guild = GetGuildByLeader(leaderGuid);
+    if (!guild || guild->GetName() != SoloGuildNameFor(leaderName))
+        return false;
+
+    guild->Disband();
+    delete guild;
+    return true;
+}
+
+std::string GuildMgr::SoloGuildNameFor(std::string const& playerName) const
+{
+    std::string name = m_soloGuildName;
+    std::string::size_type const at = name.find("%s");
+    if (at != std::string::npos)
+        name.replace(at, 2, playerName);
+    return name;
 }
 
 void GuildMgr::LoadGuilds()

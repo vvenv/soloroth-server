@@ -335,8 +335,23 @@ void WorldSession::HandleCharDeleteOpcode(WorldPackets::Character::CharDelete co
     if (ObjectAccessor::FindPlayerNotInWorld(packet.guid))
         return;
 
-    uint32 accountId = 0;
-    std::string name;
+    uint32 lowguid = packet.guid.GetCounter();
+
+    PlayerCacheData* cacheData = sObjectMgr.GetPlayerDataByGUID(lowguid);
+    if (!cacheData)
+        return; // Character not found
+
+    uint32 accountId = cacheData->uiAccount;
+    std::string name = cacheData->sName;
+
+    // prevent deleting other players' characters using cheating tools
+    if (accountId != GetAccountId())
+        return;
+
+    // A solo character leads its own SoloGuild (SoloGuild.Name, "%s" = its name).
+    // vmangos refuses to delete a guild master, so drop that auto-created guild first;
+    // a real, player-founded guild keeps the protection below.
+    sGuildMgr.DisbandSoloGuildFor(packet.guid, name);
 
     // is guild leader
     if (sGuildMgr.GetGuildByLeader(packet.guid))
@@ -344,19 +359,6 @@ void WorldSession::HandleCharDeleteOpcode(WorldPackets::Character::CharDelete co
         sendResponse(CHAR_DELETE_FAILED);
         return;
     }
-
-    uint32 lowguid = packet.guid.GetCounter();
-
-    PlayerCacheData* cacheData = sObjectMgr.GetPlayerDataByGUID(lowguid);
-    if (!cacheData)
-        return; // Character not found
-
-    accountId = cacheData->uiAccount;
-    name = cacheData->sName;
-
-    // prevent deleting other players' characters using cheating tools
-    if (accountId != GetAccountId())
-        return;
 
     sLog.Player(this, LOG_CHAR, "Delete", LOG_LVL_BASIC, "Character %s guid %u", name.c_str(), packet.guid);
 

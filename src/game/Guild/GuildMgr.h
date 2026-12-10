@@ -79,8 +79,14 @@ class GuildMgr
         // SoloGuild.Name ("%s" = the character's name): a character with no guild
         // founds and leads its own; its party bots join that guild (companions for good).
         void JoinSoloGuild(Player* player);
+
+        // If `leaderGuid` leads the SoloGuild generated for `leaderName` (its name is
+        // SoloGuild.Name with %s replaced by the name), disband and delete it. Lets a
+        // character delete itself at select despite vmangos refusing to delete a guild master.
+        bool DisbandSoloGuildFor(ObjectGuid const& leaderGuid, std::string const& leaderName);
     private:
         void CleanUpPetitions();
+        std::string SoloGuildNameFor(std::string const& playerName) const;
         std::string m_soloGuildName;
         mutable std::shared_timed_mutex m_guildMutex;
         GuildMap m_GuildMap;
