@@ -325,6 +325,7 @@ void Player::LoadNoQuest()
             RemoveQuestAtSlot(i);
     GrantShamanTotems();
     LearnAutoClassSpells();
+    LearnDefaultProfessions();
 }
 
 void Player::GrantShamanTotems()
@@ -344,6 +345,27 @@ void Player::GrantShamanTotems()
             continue;
         Item* item = StoreNewItem(dest, t.item, true);
         SendNewItem(item, 1, true, false);
+    }
+}
+
+void Player::LearnDefaultProfessions()
+{
+    if (!IsNoQuest())
+        return;
+
+    // Solo characters know every profession. Only missing first ranks are learned,
+    // so relogging never rolls back trained skill values or higher profession ranks.
+    for (uint32 spellId = 1; spellId < sSpellMgr.GetMaxSpellId(); ++spellId)
+    {
+        if (!sSpellMgr.IsProfessionSpell(spellId) || sSpellMgr.GetSpellRank(spellId) != 1)
+            continue;
+
+        SpellEntry const* spell = sSpellMgr.GetSpellEntry(spellId);
+        uint32 const skillId = spell->EffectMiscValue[EFFECT_INDEX_1];
+        if (HasSkill(skillId))
+            continue;
+
+        LearnSpell(spellId, false);
     }
 }
 
