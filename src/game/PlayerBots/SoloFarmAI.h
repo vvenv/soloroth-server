@@ -3,6 +3,8 @@
 
 #include "PartyBotAI.h"
 
+#include <memory>
+
 // Soloroth: the player's own character. Grind, gather and the combined mode
 // take a fight or a node within the yards given, and when that ground is
 // empty they run on to the next camp. Fish stays on the water where it
@@ -199,6 +201,10 @@ private:
     uint32 m_level = 0;
     bool m_stopped = false;
     bool m_resting = false;
+    // Heap-allocated liveness flag. Stop()/Remove() delete this object, so a caller
+    // that may have triggered a self-delete checks a *copy* of this shared_ptr, which
+    // survives the delete, instead of touching any member of the freed object.
+    std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
     // WorldTimer ms: client START_* after a finished server leg must not end the farm.
     uint32 m_ignoreManualUntil = 0;
     std::map<ObjectGuid, uint32> m_blacklist;

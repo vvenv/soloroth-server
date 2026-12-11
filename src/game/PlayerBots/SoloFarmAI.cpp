@@ -245,6 +245,12 @@ char const* SoloFarmAI::ModeWire() const
 
 SoloFarmAI::~SoloFarmAI()
 {
+    // Runs for every delete path (Remove's delete this, SetControlledBy, Player dtor).
+    // Flip the heap flag first so an in-flight UpdateAI that still holds a copy can bail
+    // without touching the freed object's members.
+    if (m_alive)
+        *m_alive = false;
+
     // Replaced without a stop (a mind control takes the body): the addon still hears of it.
     if (me && !m_stopped && me->GetSession())
         ChatHandler(me).SendSysMessage("[solo] farm=off");
@@ -1062,7 +1068,13 @@ void SoloFarmAI::UpdateAI(uint32 const diff)
 
     if (DoesGrind())
     {
+        // UpdateGrind can call Stop() on bags-full, and Stop() deletes this object. Hold
+        // a copy of the heap liveness flag across the call so we can bail without touching
+        // any member of the freed object (which is what crashed FindFishingHoleSpot).
+        std::shared_ptr<bool> const alive = m_alive;
         UpdateGrind();
+        if (!*alive)
+            return;
         // Between pulls, pick up a school / debris / wreckage if one is in range.
         if (m_mode == SOLO_FARM_ALL && m_fishingSpell && m_pullGuid.IsEmpty() && !m_resting &&
             m_now >= m_nextSearch)
@@ -2913,9 +2925,11 @@ bool SoloFarmAI::UpdateQuestObjects()
                     ok = me->SoloLootGameObject(pGo);
                     if (!ok)
                     {
-                        Stop(SOLO_STOP_BAGS_FULL);
+                        // Clear state first: Stop() deletes this object, so writing members
+                        // afterward would be a use-after-free.
                         m_questGuid.Clear();
                         m_questFails = 0;
+                        Stop(SOLO_STOP_BAGS_FULL);
                         return true;
                     }
                 }
