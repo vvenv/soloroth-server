@@ -171,6 +171,21 @@ void WorldSession::HandleAutostoreLootItemOpcode(WorldPackets::Loot::AutoStoreLo
         return;
     }
 
+    // Poor-quality loot is converted to its vendor value on pickup in Soloroth. Keep quest and
+    // conditional loot on the normal storage path, even when its item quality is poor.
+    ItemPrototype const* proto = sObjectMgr.GetItemPrototype(item->itemid);
+    if (!qitem && !ffaitem && !conditem && proto &&
+        proto->Quality == ITEM_QUALITY_POOR && proto->SellPrice > 0)
+    {
+        uint32 money = proto->SellPrice * item->count;
+        player->LootMoney(money, loot);
+        item->is_looted = true;
+        --loot->unlootedCount;
+        loot->NotifyItemRemoved(packet.lootSlot);
+        player->SendLootMoneyNotify(money);
+        return;
+    }
+
     // prevent stealing items if using master loot
     if (lguid.IsCreature() && !item->is_underthreshold && !qitem && !ffaitem)
     {
