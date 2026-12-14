@@ -21471,6 +21471,21 @@ bool Player::SoloTakeLoot(Loot& loot)
                 continue;
         }
 
+        // Combat kill auto-loot bypasses CMSG_AUTOSTORE_LOOT_ITEM; sell ordinary poor loot here too.
+        ItemPrototype const* proto = sObjectMgr.GetItemPrototype(item->itemid);
+        if (!qitem && !ffaitem && !conditem && proto &&
+            proto->Quality == ITEM_QUALITY_POOR && proto->SellPrice > 0)
+        {
+            uint32 money = proto->SellPrice * item->count;
+            LootMoney(int32(money), &loot);
+            SendLootMoneyNotify(money);
+            if (!item->freeforall)
+                item->is_looted = true;
+            --loot.unlootedCount;
+            loot.NotifyItemRemoved(i);
+            continue;
+        }
+
         ItemPosCountVec dest;
         InventoryResult msg = CanStoreNewItem(NULL_BAG, NULL_SLOT, dest, item->itemid, item->count);
         if (msg != EQUIP_ERR_OK && msg != EQUIP_ERR_CANT_CARRY_MORE_OF_THIS)
